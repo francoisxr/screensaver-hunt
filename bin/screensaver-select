@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+#
+# Chooses which screensaver `screensaver` (and SUPER+CTRL+M) runs.
+#
+# Usage: screensaver-select             show the current choice and what is available
+#        screensaver-select slime       Slime Dish: slime-mold dishes that hunt cookies, merge and split
+#        screensaver-select towers      Towers: little builders stacking blocks into a skyline
+
+set -euo pipefail
+
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/screensaver-hunt"
+ACTIVE_FILE="$CONF_DIR/active"
+CHOICES=(slime towers)
+
+is_known() {
+  local c
+  for c in "${CHOICES[@]}"; do [[ $c == "$1" ]] && return 0; done
+  return 1
+}
+
+current() {
+  local v
+  v=$(cat "$ACTIVE_FILE" 2>/dev/null || true)
+  is_known "$v" && echo "$v" || echo "${CHOICES[0]}"
+}
+
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+  sed -n '3,7p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  exit 0
+fi
+
+if (($# == 0)); then
+  echo "active: $(current)"
+  echo "available: ${CHOICES[*]}"
+  exit 0
+fi
+
+choice="$1"
+is_known "$choice" || { echo "screensaver-select: unknown screensaver '$choice' (available: ${CHOICES[*]})" >&2; exit 1; }
+
+mkdir -p "$CONF_DIR"
+echo "$choice" > "$ACTIVE_FILE"
+echo "active screensaver: $choice (SUPER+CTRL+M now runs it)"

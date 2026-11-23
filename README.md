@@ -46,20 +46,33 @@ scripts/install.sh          # fetches play.core and slime_dish, links `slime-sav
 
 ## Use
 
+Two screensavers live here: **Slime Dish** (`slime-saver`, the default) and **Towers** (`towers-saver`) —
+little builders stacking blocks into a skyline, lot by lot, until it is torn down and built again.
+
 ```sh
-slime-saver                  # fullscreen on every monitor
+slime-saver                      # fullscreen on every monitor
 slime-saver path/to/program.js   # with another play.core program as the dish
+towers-saver                     # the towers screensaver instead
 ```
 
-Any key press, or moving focus to another window, stops it. To bind it to a key (Hyprland):
+Any key press, or moving focus to another window, stops it. `screensaver` runs whichever one is active
+(this is what SUPER+CTRL+M should be bound to); switch between them with:
+
+```sh
+screensaver-select            # show the current choice
+screensaver-select towers
+screensaver-select slime
+```
+
+To bind SUPER+CTRL+M to it (Hyprland):
 
 ```lua
 -- ~/.config/hypr/bindings.lua
-hl.bind("SUPER + CTRL + M", hl.dsp.exec_cmd("slime-saver"))
+hl.bind("SUPER + CTRL + M", hl.dsp.exec_cmd("screensaver"))
 ```
 ```
 # hyprland.conf
-bind = SUPER CTRL, M, exec, slime-saver
+bind = SUPER CTRL, M, exec, screensaver
 ```
 
 It does not start by itself when you are idle. Wire it to your idle daemon: with hypridle,
@@ -75,7 +88,7 @@ omarchy plugin clone omarchy.idle          # creates ~/.config/omarchy/plugins/<
 ```
 
 In `~/.config/omarchy/plugins/<you>.idle/Service.qml`, in `launchScreensaver()`, replace `omarchy-launch-screensaver`
-with `omarchy-toggle-enabled screensaver-off || ~/.local/bin/slime-saver` (that keeps Omarchy's "screensaver off"
+with `omarchy-toggle-enabled screensaver-off || ~/.local/bin/screensaver` (that keeps Omarchy's "screensaver off"
 switch working). The windows use Omarchy's `org.omarchy.screensaver` app id, so the rest of its idle handling treats them as
 its own. Saving the file reloads the plugin.
 
@@ -110,7 +123,9 @@ Save the file and it reloads. `slime-saver` reloads the program live too, while 
 
 One scene process runs the physics and drives worker threads, each running many copies of the program (one per
 hunter, each at the size of its window). One display client per monitor window prints its slice of the
-frame. See [docs/architecture.md](docs/architecture.md) for the map of the code.
+frame. Towers reuses this same plumbing (one scene process, one client per monitor, the same socket
+protocol) with its own, much simpler simulation and no play.core dishes. See
+[docs/architecture.md](docs/architecture.md) for the map of the code.
 
 ## Develop
 
