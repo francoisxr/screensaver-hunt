@@ -22,11 +22,13 @@ const FOCUS_MISSES = 2        // lose focus for this many checks in a row and we
  * @param {number} options.x           this monitor's position (the scene lays monitors out left to right)
  * @param {string} options.name        the monitor's name
  * @param {string} [options.windowClass] the app id of our window, for the focus check
+ * @param {string} [options.saverName] which screensaver this is (slime-saver, towers-saver, ...), so it
+ *   connects to the right scene's socket
  * @param {import('../platform/hyprland.mjs').Platform} [options.platform]
  */
-export function runClient ({ x, name, windowClass = 'slime-saver', platform = detectPlatform({ windowClass }) }) {
-  const { socket: socketPath } = runtimePaths()
-  const log = createLogger(`client ${name}: `)
+export function runClient ({ x, name, windowClass = 'slime-saver', saverName = 'slime-saver', platform = detectPlatform({ windowClass }) }) {
+  const { socket: socketPath } = runtimePaths(process.env, saverName)
+  const log = createLogger(`client ${name}: `, process.env, saverName)
   const startedAt = Date.now()
   let socket = null
   let connected = false

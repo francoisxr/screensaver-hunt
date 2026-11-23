@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#
+# Runs the active screensaver (see `screensaver-select`). This is what SUPER+CTRL+M is bound to.
+#
+# Usage: screensaver [args...]   (args are forwarded to the chosen screensaver)
+
+set -eu
+
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/screensaver-hunt"
+ACTIVE_FILE="$CONF_DIR/active"
+
+active=$(cat "$ACTIVE_FILE" 2>/dev/null || true)
+case "$active" in
+  towers) exec "$ROOT/bin/towers-saver" "$@" ;;
+  *)      exec "$ROOT/bin/slime-saver" "$@" ;;
+esac

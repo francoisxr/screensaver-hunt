@@ -12,7 +12,7 @@ ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 PREFIX="$HOME/.local/bin"
 FETCH=1
 UNINSTALL=0
-COMMANDS=(slime-saver play-term)
+COMMANDS=(slime-saver towers-saver screensaver screensaver-select play-term)
 
 while (($#)); do
   case $1 in
@@ -44,10 +44,11 @@ done
 
 cat <<MSG
 
-Installed. Try it:   slime-saver
+Installed. Try it:   screensaver   (runs the active one; slime-saver and towers-saver also work directly)
+Switch which one is active:   screensaver-select slime   |   screensaver-select towers
 Bind it to a key in Hyprland, for example in ~/.config/hypr/bindings.lua:
-  hl.bind("SUPER + CTRL + M", hl.dsp.exec_cmd("slime-saver"))
+  hl.bind("SUPER + CTRL + M", hl.dsp.exec_cmd("screensaver"))
 or in hyprland.conf:
-  bind = SUPER CTRL, M, exec, slime-saver
+  bind = SUPER CTRL, M, exec, screensaver
 Settings: docs/configuration.md
 MSG
