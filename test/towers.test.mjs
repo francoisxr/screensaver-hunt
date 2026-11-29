@@ -216,13 +216,138 @@ test('weapons: nothing passes through a building in its path — whatever is in 
   assert.ok(farTarget.destroyed.every(c => !c), 'the far target was never reached')
 })
 
-test('weapons: category is assigned with roughly the requested odds (1 in 40 cannon, 1 in 10 machine gun)', () => {
+test('weapons: all 5 weapon categories spawn at expected shares (~47% armed total)', () => {
   const world = new World({ rng: createRng(14) })
   world.groundRow = 25
-  const sites = Array.from({ length: 4000 }, (_, i) => world.freshSite(i * 12, 10))
+  const sites = Array.from({ length: 5000 }, (_, i) => world.freshSite(i * 12, 10))
   const share = cat => sites.filter(s => s.category === cat).length / sites.length
-  assert.ok(Math.abs(share('cannon') - 1 / 40) < 0.02, `cannon share: ${share('cannon')}`)
-  assert.ok(Math.abs(share('mg') - 1 / 10) < 0.03, `mg share: ${share('mg')}`)
+  const armed = 1 - share('normal')
+  assert.ok(armed >= 0.45 && armed <= 0.52, `armed share: ${armed}`)
+  assert.ok(Math.abs(share('mg') - 0.14) < 0.025, `mg share: ${share('mg')}`)
+  assert.ok(Math.abs(share('cannon') - 0.11) < 0.025, `cannon share: ${share('cannon')}`)
+  assert.ok(Math.abs(share('mortar') - 0.09) < 0.02, `mortar share: ${share('mortar')}`)
+  assert.ok(Math.abs(share('laser') - 0.06) < 0.02, `laser share: ${share('laser')}`)
+  assert.ok(Math.abs(share('missile') - 0.07) < 0.02, `missile share: ${share('missile')}`)
+})
+
+test('weapons: a machine gun fires a rapid 3-5 round burst before entering its burst cooldown', () => {
+  const world = new World({ rng: createRng(31) })
+  world.cols = 200; world.rows = 25
+  const mg = makeSite({ x0: 0, width: 8, height: 6, target: 6, category: 'mg' })
+  const target = makeSite({ x0: 140, width: 40, height: 12, target: 12 })
+  const decoy = makeSite({ x0: 185, width: 10, height: 0, target: 50 })
+  world.sites = [mg, target, decoy]
+  world.builders = []
+
+  let fired = 0
+  for (let i = 0; i < 20; i++) {
+    const before = world.projectiles.length
+    world.step(0.03) // 20 * 0.03 = 0.60s: covers a full 3-5 round burst at 0.08s spacing, well under 1.1s cooldown
+    if (world.projectiles.length > before) fired += world.projectiles.length - before
+  }
+  assert.ok(fired >= 3 && fired <= 5, `expected 3-5 rounds in one burst, got ${fired}`)
+  assert.equal(mg.burstLeft, 0, 'burst finished')
+  assert.ok(mg.cooldown >= 0.6, `entered full burst cooldown: ${mg.cooldown}`)
+})
+
+test('weapons: a mortar rocket splits near apogee (t >= 0.52) into 4 cluster bomblets fanning across targetX ± 10', () => {
+  const world = new World({ rng: createRng(32) })
+  world.cols = 200; world.rows = 30
+  const mortar = makeSite({ x0: 0, width: 8, height: 6, target: 6, category: 'mortar' })
+  const target = makeSite({ x0: 90, width: 30, height: 8, target: 8 })
+  const decoy = makeSite({ x0: 180, width: 10, height: 0, target: 50 })
+  world.sites = [mortar, target, decoy]
+  world.builders = []
+
+  world.fire(mortar, target)
+  mortar.cooldown = 999
+  assert.equal(world.projectiles.length, 1)
+  const rocket = world.projectiles[0]
+  assert.equal(rocket.kind, 'mortar')
+  const aimX = rocket.toX
+
+  runUntil(world, w => w.projectiles.some(p => p.kind === 'bomblet'), 5, 1 / 60)
+  const bomblets = world.projectiles.filter(p => p.kind === 'bomblet')
+  assert.equal(bomblets.length, 4, 'splits into 4 bomblets')
+  assert.ok(world.sparks.length >= 1, 'spark burst at split apogee')
+  for (const b of bomblets) {
+    assert.ok(Math.abs(b.toX - aimX) <= 10.001, `bomblet toX ${b.toX} within ±10 of ${aimX}`)
+  }
+
+  run(world, 3)
+  assert.ok(target.destroyed.some(Boolean), 'cluster bomblets rained down and carved craters')
+})
+
+test('weapons: a laser fires an instantaneous beam that pierces up to 2 standing towers and stops before a 3rd', () => {
+  const world = new World({ rng: createRng(33) })
+  world.cols = 200; world.rows = 30; world.groundRow = 21
+  const laser = makeSite({ x0: 0, width: 8, height: 10, target: 10, category: 'laser' })
+  const first = makeSite({ x0: 30, width: 14, height: 16, target: 16 })
+  const second = makeSite({ x0: 60, width: 14, height: 16, target: 16 })
+  const third = makeSite({ x0: 95, width: 14, height: 16, target: 16 })
+  world.sites = [laser, first, second, third]
+  world.builders = []
+
+  world.fire(laser, third)
+  assert.equal(world.beams.length, 1, 'an active beam was created')
+  assert.ok(Math.abs((world.beams[0].until - world.beams[0].born) - 0.35) < 1e-6, '0.35s beam lifetime')
+  assert.ok(first.destroyed.some(Boolean), 'pierced the 1st tower')
+  assert.ok(second.destroyed.some(Boolean), 'pierced the 2nd tower')
+  assert.ok(third.destroyed.every(c => !c), 'terminated after piercing 2 towers, sparing the 3rd')
+
+  run(world, 0.45)
+  assert.equal(world.beams.length, 0, 'beam expires after 0.35s')
+})
+
+test('weapons: a missile preferentially aims at tall towers and carves a massive crater with shockwave sparks', () => {
+  const world = new World({ rng: createRng(34) })
+  world.cols = 200; world.rows = 35; world.groundRow = 24
+  const missile = makeSite({ x0: 0, width: 8, height: 8, target: 8, category: 'missile' })
+  const shorty = makeSite({ x0: 40, width: 10, height: 2, target: 2 })
+  const skyscraper = makeSite({ x0: 100, width: 36, height: 20, target: 20 })
+  const decoy = makeSite({ x0: 180, width: 10, height: 0, target: 50 })
+  world.sites = [missile, shorty, skyscraper, decoy]
+  world.builders = []
+
+  let pickedTall = 0
+  for (let i = 0; i < 200; i++) if (world.pickTallTarget(missile) === skyscraper) pickedTall++
+  assert.ok(pickedTall > 180, `missile strongly prefers tall towers: ${pickedTall}/200`)
+
+  world.fire(missile, skyscraper)
+  missile.cooldown = 999
+  const warhead = world.projectiles[0]
+  assert.equal(warhead.kind, 'missile')
+  run(world, warhead.duration + 0.2)
+  const destroyedCells = skyscraper.destroyed.filter(Boolean).length
+  assert.ok(destroyedCells >= 40, `devastating mega-crater carved (${destroyedCells} cells)`)
+  assert.ok(world.sparks.length > 0 || world.debris.length > 0, 'shockwave sparks and debris spawned')
+})
+
+test('destruction: upper-row severing (r > 2) shears only the top section while base severing (r <= 2) collapses to 0', () => {
+  const world = new World({ rng: createRng(35) })
+  world.cols = 100; world.rows = 30; world.groundRow = 21
+  const spire = makeSite({ x0: 10, width: 7, height: 12, target: 12 })
+  world.sites = [spire]
+  world.builders = [world.spawnBuilder(100)]
+
+  // Small lower nick at row 1 (not severed), then a clean sever across row 7 (r > 2)
+  world.bite(spire, 1, 1, 1)
+  world.bite(spire, 3, 7, 4) // radius 4 across width 7 severs rows 4..10 while keeping rows 0..2 standing
+  assert.ok(spire.height > 2 && spire.height <= 7, `sheared to stump height ${spire.height}, not collapsed to 0`)
+  assert.ok(spire.destroyed.slice(spire.height * spire.width).every(c => !c), 'destroyed flags above sheared height cleared')
+  assert.equal(spire.damaged, true, 'lower craters remain queued for repair')
+  assert.ok(world.debris.length > 0 && world.smoke.length > 0, 'shearing spawns falling debris and rising smoke')
+  assert.equal(world.pickSite(), spire, 'builders can immediately rebuild the sheared upper storeys')
+
+  // Step debris & smoke: debris falls under gravity toward y=0, smoke rises
+  const smokeY0 = world.smoke[0].y
+  run(world, 0.3)
+  if (world.smoke.length) assert.ok(world.smoke[0].y > smokeY0, 'smoke drifts upward')
+
+  // Now sever at the base (r <= 2): full collapse to 0
+  world.bite(spire, 3, 1, 5)
+  assert.equal(spire.height, 0, 'base sever collapses the entire tower to 0')
+  assert.equal(spire.damaged, false)
 })
 
 test('weapons: a cannon lobs in an arc; a machine gun flies flat', () => {
@@ -248,7 +373,7 @@ test('weapons: a cannon lobs in an arc; a machine gun flies flat', () => {
 
 // ---- drones and interceptors -----------------------------------------------------------------------
 
-test('drones: a hit has a 1 in 4 chance to launch a retaliation drone at whoever fired', () => {
+test('drones: a hit has a 35% chance to launch a retaliation drone at whoever fired', () => {
   const world = new World({ rng: createRng(17) })
   world.cols = 100; world.rows = 20
   const shooter = makeSite({ x0: 0, width: 10, height: 6, target: 6, category: 'cannon' })
@@ -266,7 +391,7 @@ test('drones: a hit has a 1 in 4 chance to launch a retaliation drone at whoever
     if (world.drones.length) spawned++
   }
   const share = spawned / n
-  assert.ok(Math.abs(share - 0.25) < 0.03, `drone spawn share: ${share}`)
+  assert.ok(Math.abs(share - 0.35) < 0.035, `drone spawn share: ${share}`)
 })
 
 test('drones: reaching its real target, a drone is 50/50 to actually land; otherwise it explodes a few rows off, harmlessly', () => {
@@ -523,6 +648,110 @@ test('compositor: a drone, an interceptor round and a spark are drawn at their o
   assert.equal(grid[3 + 4 * 10].char, '✕')
   assert.equal(grid[5 + 3 * 10].char, '✈')
   assert.equal(grid[7 + 5 * 10].char, '✺')
+})
+
+test('compositor: all 5 weapon classes draw distinct rooftop turrets, projectiles, beams, debris and smoke', () => {
+  const mkRoof = (x0, category) => ({
+    x0, width: 6, height: 4, target: 4, color: '#4080c0', windowPhase: 0,
+    category, cooldown: 0, cooldownMax: 1, destroyed: new Array(24).fill(false),
+  })
+  const sites = [
+    mkRoof(0, 'mg'),
+    mkRoof(7, 'mortar'),
+    mkRoof(14, 'laser'),
+    mkRoof(21, 'missile'),
+  ]
+  const grid = composeScreen({
+    sites,
+    builders: [],
+    projectiles: [
+      { x: 30, y: 3, kind: 'mortar' },
+      { x: 32, y: 3, kind: 'bomblet' },
+      { x: 34, y: 3, kind: 'missile' },
+    ],
+    beams: [{ x0: 36, y0: 4, x1: 44, y1: 4, born: 1, until: 1.35 }],
+    debris: [{ x: 46, y: 2, char: '▫', color: '#ff9f43' }],
+    smoke: [{ x: 48, y: 2, vy: 2, born: 1, until: 2 }],
+    t: 1,
+    col0: 0, cols: 52, rows: 12, groundRow: 10,
+  })
+  const at = (x, row) => grid[x + (10 - row) * 52]
+  assert.equal(at(3, 3).char, '≡', 'mg turret')
+  assert.equal(at(10, 3).char, '▲', 'mortar turret')
+  assert.equal(at(17, 3).char, '◈', 'laser turret')
+  assert.equal(at(24, 3).char, '⇑', 'missile turret')
+  assert.equal(at(30, 3).char, '▲', 'mortar rocket')
+  assert.equal(at(32, 3).char, '✦', 'cluster bomblet')
+  assert.equal(at(34, 3).char, '◆', 'missile warhead')
+  assert.equal(at(40, 4).char, '━', 'fresh horizontal laser beam')
+  assert.equal(at(40, 4).color, '#e6ffff', 'beam starts cyan-white')
+  assert.equal(at(44, 4).char, '┼', 'beam endpoint flare')
+  assert.equal(at(46, 2).char, '▫', 'debris particle')
+  assert.equal(at(48, 2).char, '░', 'fresh smoke puff')
+})
+
+test('clouds: pale-blue fuzzy clouds float in the upper sky, never overwrite towers or ground, drift and evolve over time', () => {
+  const cols = 160; const rows = 40; const groundRow = 28
+  // Build a tall skyscraper piercing into the upper cloud band, with a hollow crater inside it
+  const width = 10; const height = 25
+  const destroyed = new Array(width * height).fill(false)
+  // 5x5 crater high up around row 22 (screen y = 28 - 22 = 6, right in the peak cloud band!)
+  for (let r = 20; r <= 24; r++) for (let dx = 2; dx <= 6; dx++) destroyed[dx + r * width] = true
+  const tall = { x0: 40, width, height, target: height, color: '#c9a66b', windowPhase: 0, destroyed }
+
+  const grid0 = composeScreen({ sites: [tall], builders: [], col0: 0, cols, rows, groundRow, t: 0, cloudSeed: 7 })
+  const maxCloudRow = Math.round(groundRow * 0.46)
+
+  // 1. Upper sky contains pale-blue cloud cells (b > g >= r, so rgb[2] > rgb[0]) and open night sky (null)
+  let cloudCells = 0
+  for (let y = 1; y <= maxCloudRow; y++) {
+    for (let x = 0; x < cols; x++) {
+      const c = grid0[x + y * cols]
+      if (c && c.rgb) {
+        cloudCells++
+        assert.ok(c.rgb[2] > c.rgb[1] && c.rgb[1] >= c.rgb[0] && c.rgb[2] > c.rgb[0], `pale blue rgb: ${c.rgb}`)
+      }
+    }
+  }
+  assert.ok(cloudCells > 200, `upper sky has substantial clouds (${cloudCells} cells)`)
+  assert.ok(cloudCells < cols * maxCloudRow * 0.65, 'leaves dark open night sky between cloud banks')
+
+  // 2. No clouds at row 0, below maxCloudRow, at groundRow, or underground
+  for (let x = 0; x < cols; x++) assert.equal(grid0[x], null, 'feathered to empty at top row 0')
+  for (let y = maxCloudRow + 1; y <= groundRow; y++) {
+    for (let x = 0; x < 35; x++) assert.equal(grid0[x + y * cols], null, `no clouds in lower sky row ${y}`)
+  }
+  for (let y = groundRow + 1; y < rows; y++) {
+    for (let x = 0; x < cols; x++) assert.equal(grid0[x + y * cols].color, '#4a3621', 'underground stays soil')
+  }
+
+  // 3. Clouds never overwrite intact tower pillars/roof
+  const roofY = groundRow - (height - 1)
+  assert.equal(grid0[40 + roofY * cols].char, '▀', 'intact skyscraper roof is never overwritten by clouds')
+  assert.equal(grid0[40 + 6 * cols].char, '║', 'intact skyscraper pillar in the cloud band is never overwritten')
+
+  // 4. Multi-monitor col0 seam continuity: slicing at col0=80 matches cols 80..159 of the full render
+  const rightSlice = composeScreen({ sites: [tall], builders: [], col0: 80, cols: 80, rows, groundRow, t: 0, cloudSeed: 7 })
+  for (let y = 0; y <= maxCloudRow; y++) {
+    for (let x = 0; x < 80; x++) assert.deepEqual(rightSlice[x + y * 80], grid0[(80 + x) + y * cols])
+  }
+
+  // 5. Horizontal drift over a few seconds
+  const grid5 = composeScreen({ sites: [], builders: [], col0: 0, cols, rows, groundRow, t: 6, cloudSeed: 7 })
+  const grid0Sky = composeScreen({ sites: [], builders: [], col0: 0, cols, rows, groundRow, t: 0, cloudSeed: 7 })
+  let driftDiffs = 0
+  for (let y = 1; y <= maxCloudRow; y++) {
+    for (let x = 0; x < cols; x++) if (grid0Sky[x + y * cols] !== grid5[x + y * cols]) driftDiffs++
+  }
+  assert.ok(driftDiffs > 150, `clouds visibly drift across columns over 6s (${driftDiffs} cells changed)`)
+
+  // 6. Shape evolution (morphing/boiling): even after shifting col0 by DRIFT_MAIN * 40s (38 cols), cloud shapes have morphed
+  const coMoving = composeScreen({ sites: [], builders: [], col0: 38, cols, rows, groundRow, t: 40, cloudSeed: 7 })
+  let morphDiffs = 0
+  for (let y = 1; y <= maxCloudRow; y++) {
+    for (let x = 0; x < cols; x++) if (grid0Sky[x + y * cols] !== coMoving[x + y * cols]) morphDiffs++
+  }
+  assert.ok(morphDiffs > 120, `clouds evolve in shape over 40s rather than sliding rigidly (${morphDiffs} co-moving diffs)`)
 })
 
 // ---- scene --------------------------------------------------------------------------------------
