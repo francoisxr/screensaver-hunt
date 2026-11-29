@@ -14,6 +14,7 @@ export class TowersScene {
   /** @param {{ seed?: (number|null), log?: (message: string) => void }} [options] */
   constructor ({ seed = null, log = () => {} } = {}) {
     this.log = log
+    this.cloudSeed = seed !== null && seed !== undefined ? Number(seed) : Math.floor(Math.random() * 0x100000)
     this.world = new World({ rng: createRng(seed) })
   }
 
@@ -36,9 +37,13 @@ export class TowersScene {
       sites: this.world.sites,
       builders: this.world.builders,
       projectiles: this.world.projectiles,
+      beams: this.world.beams,
       drones: this.world.drones,
       sparks: this.world.sparks,
+      debris: this.world.debris,
+      smoke: this.world.smoke,
       t: this.world.t,
+      cloudSeed: this.cloudSeed,
       col0: screen.col0,
       cols: screen.cols,
       rows: screen.rows,
@@ -49,9 +54,9 @@ export class TowersScene {
 
   /** A one-line summary for the debug log. */
   describe () {
-    const { sites, builders, projectiles, drones } = this.world
+    const { sites, builders, projectiles, beams, drones } = this.world
     const guns = sites.filter(s => s.category !== 'normal').length
     const damaged = sites.filter(s => s.damaged).length
-    return `sites=${sites.length} done=${sites.filter(s => s.height >= s.target && !s.damaged).length} damaged=${damaged} builders=${builders.length} guns=${guns} shots=${projectiles.length} drones=${drones.length}`
+    return `sites=${sites.length} done=${sites.filter(s => s.height >= s.target && !s.damaged).length} damaged=${damaged} builders=${builders.length} guns=${guns} shots=${projectiles.length} beams=${beams.length} drones=${drones.length}`
   }
 }
