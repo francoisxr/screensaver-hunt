@@ -13,7 +13,7 @@ const DRIFT_MAIN = 0.95     // cols/sec rightward drift of the primary cloud lay
 const DRIFT_WARP = 0.55     // cols/sec rightward drift of the secondary/warp layer (parallax)
 const BOIL_RATE = 0.022     // rad/units per sec of slow internal morphing
 const SKY_BAND_BOTTOM = 0.46 // fraction of groundRow where the cloud envelope reaches zero
-const THRESHOLD = 0.40      // field cutoff so ~38%-46% of the upper sky band holds clouds
+const THRESHOLD = 0.385     // field cutoff so ~35%-50% of the upper sky band holds clouds
 
 const DEBRIS_CHARS_CLOUD = [
   ['.', [38, 62, 88]],
