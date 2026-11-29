@@ -3,85 +3,105 @@
 // the top 70% and has an underground band below it to dig into. Nothing here worries about long-term
 // balance or an "end state" — it is a small, chaotic civilization, not a fair one.
 //
-// Builders stack blocks to raise towers, lot by lot, across the screen. Every tower is a grid of
-// cells (its width by its height): a hit carves a round crater, Worms-2D style, out of wherever it
-// actually lands, not off the top — the roofline stays put, and the building keeps standing around
-// the hole, overhangs and all, until enough craters sever a row clean across and the whole thing comes
-// down. Some towers are gun emplacements: a cannon (about 1 in 40) or a machine gun (about 1 in 10),
-// each once finished picks another tower at random and opens fire. A shell, round, drone or
-// interceptor cannot pass through standing material (finished or not, and craters let it straight
-// through): whatever solid cell it reaches first is what it hits, intended target or not.
+// Builders stack blocks to raise skinny spires and wider towers, lot by lot, across the screen. Every
+// tower is a grid of cells (its width by its height): a hit carves a round crater, Worms-2D style, out
+// of wherever it actually lands. Severing a row near the base collapses the whole structure in a cloud
+// of rubble and smoke; severing higher up shears off the upper storeys while leaving the lower stump
+// standing so crews can immediately rebuild from the break while patching craters below.
 //
-// A hit has a 1 in 4 chance of launching a drone from the roof of whoever was hit, back at whoever
-// fired: the drone has a 50/50 chance of actually landing on target; meanwhile its target sees it
-// coming and fires back at the drone alone (not at other towers) until it is destroyed or lands — each
-// of those shots misses 70% of the time, and a miss keeps flying and can still hit whatever is in its
-// path, unless it flies off screen.
-//
-// Getting hit starts a slow repair (a construction crew takes 5-10s to show up, then 20-30s to patch
-// every crater open at the time; a fresh hit while that is under way burns the crew and the clock
-// starts over) rather than the fast initial build. Knocked down entirely, a tower is simply unfinished
-// again, like a brand new lot, and builders raise it from scratch at the normal pace.
-//
-// A while after a tower is finished, it starts digging a bunker straight down beneath itself. If the
-// tower falls while its bunker has depth, the bunker rots: a Game-of-Life-style decay (survive with 2
-// or 3 neighbours, never born) eats it from a solid block down to nothing within a few steps, leaving
-// plain soil behind.
-//
-// When every tower in the skyline is finished and undamaged, it is torn down after a pause and a new
-// one begins — though with weapons around, that may rarely happen.
+// Nearly half of all towers are armed emplacements across five weapon classes: rapid-burst machine
+// guns, heavy arcing cannons, mid-air splitting cluster mortars, piercing rail lasers, and tall-hunter
+// ballistic missiles. Hits can provoke retaliation drones, which armed targets try to shoot down with
+// rapid interceptor bursts.
 
 import { createRng } from '../core/rng.mjs'
 
-const SITE_WIDTH = [20, 32]        // a tower's width in columns — thick enough for a real Worms-style crater
-const SITE_GAP = [1, 2]            // columns of empty street between towers
-const TARGET_HEIGHT = [0.35, 0.95] // a tower's final height, as a fraction of the usable (above-ground) rows
-const BUILD_SECONDS = [0.25, 0.45] // time to place one block, from scratch
-const WALK_COLS_PER_SEC = 7
+export const SITE_WIDTH = [6, 16]         // tower width in columns: pencil spires (6-8), medium (9-12), wide (13-16)
+const SITE_GAP = [1, 3]                   // columns of empty street between towers
+const TARGET_HEIGHT = [0.28, 0.92]        // a civilian tower's final height, as a fraction of usable rows
+const BUILD_SECONDS = [0.18, 0.34]        // time to place one block, from scratch
+const WALK_COLS_PER_SEC = 10
 const IDLE_COLS_PER_SEC = 2
-const BUILDERS_PER_COL = 1 / 16
-const MIN_BUILDERS = 3
-const MAX_BUILDERS = 12
-const RESET_PAUSE_SECONDS = 5      // how long a finished, undamaged skyline stands before it is rebuilt
-const KICKSTART_HEIGHT = 3         // rows the one kickstarted tower per screen starts at (see kickstart)
+const BUILDERS_PER_COL = 1 / 11
+const MIN_BUILDERS = 5
+const MAX_BUILDERS = 24
+const RESET_PAUSE_SECONDS = 5             // how long a finished, undamaged skyline stands before it is rebuilt
+const KICKSTART_HEIGHT = 4                // rows each kickstarted tower per screen starts at
+const KICKSTART_PER_SCREEN = [2, 3]       // sites given a head start on every screen
 const PALETTE = ['#9fb4c7', '#c9a66b', '#7d9d6b', '#b07d9e', '#6b8fb0', '#b0876b']
 
-const GROUND_FRACTION = 0.7 // ground level sits this far down the screen; the rest, below, is underground
+const GROUND_FRACTION = 0.7               // ground level sits this far down the screen; below is underground
 
-const CANNON_CHANCE = 1 / 40       // of a fresh tower: about one in 40 is a cannon emplacement instead
-const MG_CHANCE = 1 / 10           // ...and about one in 10 (of the rest) is a machine gun
-const CANNON_TARGET = [5, 9]       // a cannon turret's own height, in rows
-const MG_TARGET = [3, 6]
-const CANNON_COOLDOWN = [4, 7]     // seconds between shots (also used for interceptor shots at a drone)
-const MG_COOLDOWN = [0.3, 0.6]
-const CANNON_DAMAGE = [4, 7]       // a cannon's crater radius, in cells: bigger than a machine gun round's, not building-sized
-const MG_DAMAGE = [1, 2]           // a machine gun's: much smaller chunks, but it fires much faster and flies much faster too
-const CANNON_SPEED = 10            // columns per second (the horizontal component of its lob): a slow, heavy shell
-const MG_SPEED = 90                // a bullet: far faster than a cannonball, and flies flat (see arc, below)
-const CANNON_ARC = 8               // how high a cannonball lobs, in rows, at the midpoint of its flight — always a true parabola (see fire/stepProjectiles)
+// Weapon shares across all sites (~47% armed total, ~53% tall civilian targets)
+const MG_SHARE = 0.14
+const CANNON_SHARE = 0.11
+const MORTAR_SHARE = 0.09
+const LASER_SHARE = 0.06
+const MISSILE_SHARE = 0.07
+
+const MG_TARGET = [4, 11]
+const CANNON_TARGET = [5, 12]
+const MORTAR_TARGET = [4, 10]
+const LASER_TARGET = [8, 16]
+const MISSILE_TARGET = [5, 12]
+
+const MG_COOLDOWN = [1.1, 2.2]            // seconds between 3-5 round bursts
+const MG_BURST_DELAY = 0.08               // seconds between rounds inside a burst
+const CANNON_COOLDOWN = [2.8, 5.0]
+const MORTAR_COOLDOWN = [3.5, 6.0]
+const LASER_COOLDOWN = [3.2, 5.5]
+const MISSILE_COOLDOWN = [4.5, 7.5]
+const INTERCEPT_COOLDOWN = [0.22, 0.45]   // rapid AA bursts when a drone is incoming
+
+const MG_DAMAGE = [1, 3]
+const CANNON_DAMAGE = [5, 8]
+const MORTAR_DAMAGE = [3, 5]
+const BOMBLET_DAMAGE = [3, 5]
+const LASER_DAMAGE = [3, 4]
+const MISSILE_DAMAGE = [6, 10]
+
+const MG_SPEED = 95
+const MG_JITTER = 1.5
+const CANNON_SPEED = 15
+const CANNON_ARC = [8, 14]
+const MORTAR_SPEED = 16
+const MORTAR_ARC = [12, 18]
+const MORTAR_SPLIT_T = 0.52               // near apogee, splits into 4 cluster bomblets
+const BOMBLET_COUNT = 4
+const BOMBLET_SPREAD = 10
+const LASER_BEAM_SECONDS = 0.35
+const LASER_MAX_PIERCE = 2
+const MISSILE_SPEED = 20
+const MISSILE_ARC = [14, 22]
+
 const MUZZLE_FLASH_SECONDS = 0.15
 const IMPACT_FLASH_SECONDS = 0.25
 
-const DRONE_SPAWN_CHANCE = 1 / 4   // of a hit: the odds it launches a retaliation drone
-const DRONE_SUCCESS_CHANCE = 0.5   // of a drone that reaches its target: the odds it actually lands
+const DRONE_SPAWN_CHANCE = 0.35           // of a projectile/laser hit: odds of launching a retaliation drone
+const DRONE_SUCCESS_CHANCE = 0.5          // of a drone that reaches its target: odds it actually lands
 const DRONE_SPEED = 18
 const DRONE_DAMAGE = [3, 5]
-const DRONE_EASE = 3               // its progress along the flight accelerates as time^this: slow off the roof, fast closing in
-const DRONE_LIFT_FRACTION = 0.15   // the first part of its (eased) progress is spent climbing straight up, not heading anywhere yet
-const DRONE_LIFT_HEIGHT = 3        // rows gained during that climb
-const DRONE_WAVE_AMPLITUDE = 2.5   // how far it weaves off its direct line while cruising
-const DRONE_WAVE_CYCLES = 2.5      // how many full weaves it makes before straightening out, dead on target
-const INTERCEPT_HIT_CHANCE = 0.3   // a target shooting at an incoming drone: 30% to hit it, 70% to miss
-const INTERCEPTOR_SPEED = 30
-const INTERCEPT_OVERSHOOT = [10, 30] // how much further a missed interceptor shot flies before it lands
-const STRAY_DAMAGE = [1, 3]          // a stray or blocked shot's crater, if it happens to land on some tower
+const DRONE_EASE = 3
+const DRONE_LIFT_FRACTION = 0.15
+const DRONE_LIFT_HEIGHT = 3
+const DRONE_WAVE_AMPLITUDE = 2.5
+const DRONE_WAVE_CYCLES = 2.5
+const INTERCEPT_HIT_CHANCE = 0.3
+const INTERCEPTOR_SPEED = 32
+const INTERCEPT_OVERSHOOT = [10, 30]
+const STRAY_DAMAGE = [1, 3]
 
-const REPAIR_DELAY = [5, 10]    // seconds after a hit before a construction crew shows up
-const REPAIR_SECONDS = [20, 30] // total time for the crew to patch every crater open at the time
+const DEBRIS_GRAVITY = 26
+const MAX_DEBRIS = 250
+const MAX_SMOKE = 180
+const DEBRIS_CHARS = ['▪', '▫', '·', ',']
 
-const BUNKER_DELAY = [10, 30]  // seconds after a tower is finished before it starts digging
-const DIG_SECONDS = [1, 2]     // seconds per row of bunker dug
-const ROT_STEP_SECONDS = [0.4, 0.6] // how often a fallen bunker's decay advances one generation
+const REPAIR_DELAY = [5, 10]
+const REPAIR_SECONDS = [20, 30]
+
+const BUNKER_DELAY = [10, 30]
+const DIG_SECONDS = [1, 2]
+const ROT_STEP_SECONDS = [0.4, 0.6]
 
 export class World {
   /** @param {{ rng?: import('../core/rng.mjs').Rng }} [options] */
@@ -89,27 +109,31 @@ export class World {
     this.rng = rng ?? createRng(null)
     this.cols = 0
     this.rows = 0
-    this.groundRow = 0 // set by setSpace: where the surface is, below which is underground
-    this.screenBounds = null // set by setSpace: each screen's [col0, col1), so every screen kickstarts with a tower under way
-    this.t = 0 // seconds since the start: only used to time flashes, cooldowns and delays
+    this.groundRow = 0
+    this.screenBounds = null
+    this.t = 0
     /** @type {object[]} towers; see freshSite for every field */
     this.sites = []
     /** @type {{x:number, site:(object|null), state:string, buildFor:number, dir:number}[]} */
     this.builders = []
-    /** @type {object[]} shells, rounds and interceptor shots currently in flight; see fire/fireInterceptor */
+    /** @type {object[]} shells, rounds, rockets, bomblets, missiles and interceptors in flight */
     this.projectiles = []
-    /** @type {object[]} retaliation drones currently in flight; see spawnDrone */
+    /** @type {{x0:number, y0:number, x1:number, y1:number, born:number, until:number}[]} instantaneous piercing laser beams */
+    this.beams = []
+    /** @type {object[]} retaliation drones currently in flight */
     this.drones = []
-    /** @type {{x:number, y:number, until:number}[]} brief mid-air flashes (a drone destroyed in flight) */
+    /** @type {{x:number, y:number, until:number}[]} brief mid-air flashes */
     this.sparks = []
+    /** @type {{x:number, y:number, vx:number, vy:number, color:string, char:string, until:number}[]} ballistic rubble */
+    this.debris = []
+    /** @type {{x:number, y:number, vx:number, vy:number, born:number, until:number}[]} rising smoke puffs */
+    this.smoke = []
     this.doneSeconds = 0
   }
 
   /**
    * Lays out a fresh skyline for a new (or resized) area. A resize always starts over.
-   * @param {[number, number][]} [screenBounds] each connected screen's [col0, col1) within `cols`, so
-   *   `kickstart` can give every screen a tower already under way, not a flat start; with none given,
-   *   the whole area counts as a single screen.
+   * @param {[number, number][]} [screenBounds] each connected screen's [col0, col1) within `cols`
    */
   setSpace (cols, rows, screenBounds) {
     this.screenBounds = screenBounds ?? null
@@ -122,72 +146,112 @@ export class World {
     const count = Math.max(MIN_BUILDERS, Math.min(MAX_BUILDERS, Math.round(cols * BUILDERS_PER_COL)))
     this.builders = Array.from({ length: count }, () => this.spawnBuilder(cols))
     this.projectiles = []
+    this.beams = []
     this.drones = []
     this.sparks = []
+    this.debris = []
+    this.smoke = []
     this.doneSeconds = 0
   }
 
   /**
-   * Gives one tower per screen (or, with no screens given, the whole area) a head start, visibly under
-   * way from the very first frame. A single course would render as nothing but its own dim, sparse
-   * scaffolding texture — easy to mistake for an empty lot — so this gives it a few: enough for at
-   * least one solid, normally-textured row (a door or a window) under the scaffolding on top.
+   * Gives 2-3 towers per screen (or the whole area when no screens are given) a head start so a wide
+   * skyline immediately looks active from frame 1, with real facade under the top scaffolding course.
    */
   kickstart () {
     for (const [c0, c1] of this.screenBounds ?? [[0, this.cols]]) {
-      const candidates = this.sites.filter(s => s.x0 >= c0 && s.x0 < c1)
-      if (!candidates.length) continue
-      const site = this.rng.pick(candidates)
-      site.height = Math.min(KICKSTART_HEIGHT, Math.max(1, site.target - 1))
+      const inScreen = this.sites.filter(s => s.x0 >= c0 && s.x0 < c1)
+      const candidates = inScreen.filter(s => s.target > 1)
+      const pool = candidates.length ? [...candidates] : [...inScreen]
+      if (!pool.length) continue
+      this.rng.shuffle(pool)
+      const want = KICKSTART_PER_SCREEN[0] + this.rng.int(KICKSTART_PER_SCREEN[1] - KICKSTART_PER_SCREEN[0] + 1)
+      const count = Math.min(pool.length, want)
+      for (let i = 0; i < count; i++) {
+        const site = pool[i]
+        site.height = Math.min(KICKSTART_HEIGHT, Math.max(1, site.target - 1))
+      }
     }
+  }
+
+  /** Picks a tower width in [6, 16] across skinny spires (6-8), medium (9-12) and wider (13-16) buckets. */
+  pickSiteWidth () {
+    const r = this.rng.random()
+    if (r < 0.36) return 6 + this.rng.int(3)
+    if (r < 0.70) return 9 + this.rng.int(4)
+    return 13 + this.rng.int(4)
   }
 
   layoutSites (cols) {
     const sites = []
     let x = 0
     while (x < cols) {
-      const width = Math.min(SITE_WIDTH[0] + this.rng.int(SITE_WIDTH[1] - SITE_WIDTH[0] + 1), cols - x)
-      if (width < SITE_WIDTH[0]) break // no room left for a full tower: leave it as street
+      const width = Math.min(this.pickSiteWidth(), cols - x)
+      if (width < SITE_WIDTH[0]) break
       sites.push(this.freshSite(x, width))
       x += width + SITE_GAP[0] + this.rng.int(SITE_GAP[1] - SITE_GAP[0] + 1)
     }
     return sites
   }
 
+  pickCategory () {
+    const r = this.rng.random()
+    if (r < MG_SHARE) return 'mg'
+    if (r < MG_SHARE + CANNON_SHARE) return 'cannon'
+    if (r < MG_SHARE + CANNON_SHARE + MORTAR_SHARE) return 'mortar'
+    if (r < MG_SHARE + CANNON_SHARE + MORTAR_SHARE + LASER_SHARE) return 'laser'
+    if (r < MG_SHARE + CANNON_SHARE + MORTAR_SHARE + LASER_SHARE + MISSILE_SHARE) return 'missile'
+    return 'normal'
+  }
+
   freshSite (x0, width) {
-    const usable = Math.max(1, this.groundRow - 1) // leave the top row clear
-    const category = this.rng.chance(CANNON_CHANCE) ? 'cannon' : this.rng.chance(MG_CHANCE) ? 'mg' : 'normal'
-    const target = category === 'cannon' ? Math.min(usable, Math.round(this.rng.range(CANNON_TARGET)))
-      : category === 'mg' ? Math.min(usable, Math.round(this.rng.range(MG_TARGET)))
-        : Math.max(1, Math.round(this.rng.range(TARGET_HEIGHT) * usable))
-    const cooldown = category === 'cannon' ? this.rng.range(CANNON_COOLDOWN) : category === 'mg' ? this.rng.range(MG_COOLDOWN) : 0
+    const usable = Math.max(1, this.groundRow - 1)
+    const category = this.pickCategory()
+    const targetRange = category === 'mg' ? MG_TARGET
+      : category === 'cannon' ? CANNON_TARGET
+        : category === 'mortar' ? MORTAR_TARGET
+          : category === 'laser' ? LASER_TARGET
+            : category === 'missile' ? MISSILE_TARGET
+              : null
+    const target = targetRange
+      ? Math.min(usable, Math.round(this.rng.range(targetRange)))
+      : Math.max(1, Math.round(this.rng.range(TARGET_HEIGHT) * usable))
+    const cooldownRange = category === 'mg' ? MG_COOLDOWN
+      : category === 'cannon' ? CANNON_COOLDOWN
+        : category === 'mortar' ? MORTAR_COOLDOWN
+          : category === 'laser' ? LASER_COOLDOWN
+            : category === 'missile' ? MISSILE_COOLDOWN
+              : null
+    const cooldown = cooldownRange ? this.rng.range(cooldownRange) : 0
     return {
       x0,
       width,
       height: 0,
       target: Math.max(1, target),
       color: this.rng.pick(PALETTE),
-      windowPhase: this.rng.int(2), // which columns/rows its windows light up on (purely cosmetic, see the compositor)
-      category, // 'normal' | 'cannon' | 'mg'
+      windowPhase: this.rng.int(2),
+      category, // 'normal' | 'mg' | 'cannon' | 'mortar' | 'laser' | 'missile'
       cooldown,
-      cooldownMax: cooldown || 1, // (a weapon only) what cooldown was just reset to, so the compositor can show it recharging
+      cooldownMax: cooldown || 1,
+      burstLeft: 0,
+      burstTarget: null,
       muzzleFlashUntil: 0,
       impactFlashUntil: 0,
       impactDx: 0,
       impactRow: 0,
-      incomingDrone: null, // the drone this site is currently shooting at, if any
-      destroyed: new Array(width * Math.max(1, target)).fill(false), // true = that cell has been blown away; see bite/carve
-      damaged: false, // true while any crater is open (whether still waiting, or being repaired)
-      repairDelayUntil: 0, // not repaired until this world time
-      repairQueue: null, // (while damaged) cell indices still waiting for a crew
-      repairRate: null, // (once repair starts) how many cells it patches per second
+      incomingDrone: null,
+      destroyed: new Array(width * Math.max(1, target)).fill(false),
+      damaged: false,
+      repairDelayUntil: 0,
+      repairQueue: null,
+      repairRate: null,
       repairProgress: 0,
-      builtAt: null, // world time it first reached its target height (for the bunker delay)
+      builtAt: null,
       bunkerStartAt: null,
       bunkerTarget: null,
       bunkerDepth: 0,
       digFor: null,
-      rotting: false, // its bunker is decaying after the tower fell
+      rotting: false,
       rotGrid: null,
       rotWidth: 0,
       rotDepth: 0,
@@ -199,12 +263,10 @@ export class World {
     return { x: this.rng.float(0, cols), site: null, state: 'idle', buildFor: 0, dir: this.rng.sign() }
   }
 
-  /** Where a builder stands to work a site: just to its left, in the street (or the edge, if there is no street there). */
   standingSpot (site) {
     return Math.max(0, site.x0 - 1)
   }
 
-  /** A random tower that still needs blocks, or has a crater open past its repair delay waiting for a crew. */
   pickSite () {
     const open = this.sites.filter(s => s.height < s.target || (s.damaged && this.t >= s.repairDelayUntil))
     return open.length ? this.rng.pick(open) : null
@@ -216,9 +278,12 @@ export class World {
     this.stepWeapons(dt)
     this.stepProjectiles(dt)
     this.stepDrones(dt)
+    this.stepDebris(dt)
+    this.stepSmoke(dt)
     this.stepDigging(dt)
     this.stepRepairs(dt)
     this.stepRot(dt)
+    this.beams = this.beams.filter(b => b.until > this.t)
     this.sparks = this.sparks.filter(s => s.until > this.t)
     this.stepCompletion(dt)
   }
@@ -238,7 +303,7 @@ export class World {
       return
     }
     if (b.state === 'building') {
-      if (b.site.height >= b.site.target) return // just here for show while the (automatic) repair finishes the patch
+      if (b.site.height >= b.site.target) return
       b.buildFor -= dt
       if (b.buildFor <= 0) {
         b.site.height = Math.min(b.site.target, b.site.height + 1)
@@ -247,7 +312,6 @@ export class World {
     }
   }
 
-  /** With nothing left to build, a builder strolls back and forth, waiting for the next skyline. */
   wander (b, dt) {
     b.x += b.dir * IDLE_COLS_PER_SEC * dt
     if (b.x <= 0 || b.x >= this.cols) { b.x = Math.max(0, Math.min(this.cols, b.x)); b.dir *= -1 }
@@ -255,59 +319,183 @@ export class World {
 
   // ---- weapons ----------------------------------------------------------------------------------
 
-  /** Every finished gun emplacement counts down to its next shot: at a drone if one is incoming, otherwise at a random tower. */
   stepWeapons (dt) {
     for (const site of this.sites) {
-      if (site.category === 'normal' || site.height < site.target) continue // unbuilt or knocked down: it cannot fire
+      if (site.category === 'normal' || site.height < site.target) {
+        site.burstLeft = 0
+        site.burstTarget = null
+        continue
+      }
       site.cooldown -= dt
       if (site.cooldown > 0) continue
-      if (site.incomingDrone) { this.fireInterceptor(site, site.incomingDrone); continue }
-      const target = this.pickTarget(site)
-      if (!target) { site.cooldown = site.cooldownMax = 0.5; continue } // nothing standing to aim at yet: try again shortly
+      if (site.incomingDrone) {
+        site.burstLeft = 0
+        site.burstTarget = null
+        this.fireInterceptor(site, site.incomingDrone)
+        continue
+      }
+      const inBurst = site.category === 'mg' && (site.burstLeft ?? 0) > 0
+      const target = (inBurst && site.burstTarget && site.burstTarget.height > 0)
+        ? site.burstTarget
+        : site.category === 'missile'
+          ? this.pickTallTarget(site)
+          : this.pickTarget(site)
+      if (!target) {
+        site.burstLeft = 0
+        site.burstTarget = null
+        site.cooldown = site.cooldownMax = 0.5
+        continue
+      }
       this.fire(site, target)
     }
   }
 
-  /** A random tower other than `source` that is still standing. */
   pickTarget (source) {
     const candidates = this.sites.filter(s => s !== source && s.height > 0)
     return candidates.length ? this.rng.pick(candidates) : null
   }
 
-  /** Launches a shell or round from `source`'s roof toward `target`, and resets `source`'s cooldown. */
-  fire (source, target) {
-    const cannon = source.category === 'cannon'
-    const fromX = source.x0 + source.width / 2
-    const toX = target.x0 + target.width / 2
-    const fromY = roofY(source); const toY = roofY(target)
-    const speed = cannon ? CANNON_SPEED : MG_SPEED
-    const duration = Math.max(0.2, Math.abs(toX - fromX) / speed)
-    this.projectiles.push({
-      fromX, toX, fromY, toY, x: fromX, y: fromY, t: 0, duration,
-      kind: cannon ? 'cannon' : 'mg', arc: cannon ? CANNON_ARC : 0, target, source,
-    })
-    source.muzzleFlashUntil = this.t + MUZZLE_FLASH_SECONDS
-    source.cooldown = this.rng.range(cannon ? CANNON_COOLDOWN : MG_COOLDOWN)
-    source.cooldownMax = source.cooldown
+  /** Weighted toward the tallest standing towers, for heavy missile strikes. */
+  pickTallTarget (source) {
+    const candidates = this.sites.filter(s => s !== source && s.height > 0)
+    if (!candidates.length) return null
+    let totalWeight = 0
+    for (const s of candidates) totalWeight += s.height * s.height
+    let pick = this.rng.float(0, totalWeight)
+    for (const s of candidates) {
+      pick -= s.height * s.height
+      if (pick <= 0) return s
+    }
+    return candidates[candidates.length - 1]
   }
 
-  /** `source` shoots at an incoming `drone` instead of at another tower. */
+  /** Fires `source`'s weapon at `target`, and resets `source`'s cooldown (or advances its MG burst). */
+  fire (source, target) {
+    if (source.category === 'laser') return this.fireLaser(source, target)
+
+    const fromX = source.x0 + source.width / 2
+    const toX = target.x0 + target.width / 2
+    const fromY = roofY(source)
+    source.muzzleFlashUntil = this.t + MUZZLE_FLASH_SECONDS
+
+    if (source.category === 'mg') {
+      const toY = Math.max(0.2, roofY(target) + this.rng.float(-MG_JITTER, MG_JITTER))
+      const duration = Math.max(0.12, Math.abs(toX - fromX) / MG_SPEED)
+      this.projectiles.push({
+        fromX, toX, fromY, toY, x: fromX, y: fromY, t: 0, duration,
+        kind: 'mg', arc: 0, target, source,
+      })
+      if ((source.burstLeft ?? 0) > 0) {
+        source.burstLeft--
+        if (source.burstLeft > 0) {
+          source.cooldown = source.cooldownMax = MG_BURST_DELAY
+        } else {
+          source.burstTarget = null
+          source.cooldown = source.cooldownMax = this.rng.range(MG_COOLDOWN)
+        }
+      } else {
+        source.burstLeft = 2 + this.rng.int(3) // 3-5 total rounds in this burst
+        source.burstTarget = target
+        source.cooldown = source.cooldownMax = MG_BURST_DELAY
+      }
+      return
+    }
+
+    if (source.category === 'mortar') {
+      const toY = roofY(target)
+      const duration = Math.max(0.25, Math.abs(toX - fromX) / MORTAR_SPEED)
+      const arc = this.rng.range(MORTAR_ARC)
+      this.projectiles.push({
+        fromX, toX, fromY, toY, x: fromX, y: fromY, t: 0, duration,
+        kind: 'mortar', arc, trailTimer: 0.08, target, source,
+      })
+      source.cooldown = source.cooldownMax = this.rng.range(MORTAR_COOLDOWN)
+      return
+    }
+
+    if (source.category === 'missile') {
+      const toY = roofY(target)
+      const duration = Math.max(0.25, Math.abs(toX - fromX) / MISSILE_SPEED)
+      const arc = this.rng.range(MISSILE_ARC)
+      this.projectiles.push({
+        fromX, toX, fromY, toY, x: fromX, y: fromY, t: 0, duration,
+        kind: 'missile', arc, trailTimer: 0.04, target, source,
+      })
+      source.cooldown = source.cooldownMax = this.rng.range(MISSILE_COOLDOWN)
+      return
+    }
+
+    // Default / 'cannon'
+    const toY = roofY(target)
+    const duration = Math.max(0.2, Math.abs(toX - fromX) / CANNON_SPEED)
+    const arc = this.rng.range(CANNON_ARC)
+    this.projectiles.push({
+      fromX, toX, fromY, toY, x: fromX, y: fromY, t: 0, duration,
+      kind: 'cannon', arc, trailTimer: 0.08, target, source,
+    })
+    source.cooldown = source.cooldownMax = this.rng.range(CANNON_COOLDOWN)
+  }
+
+  /** Instantaneous piercing beam: walks toward `target` (and beyond), piercing up to 2 standing towers. */
+  fireLaser (source, target) {
+    const x0 = source.x0 + source.width / 2
+    const y0 = roofY(source)
+    const aimX = target.x0 + target.width / 2
+    const aimY = target.height > 2
+      ? Math.max(0.5, Math.min(target.height - 0.5, target.height * this.rng.float(0.45, 0.85)))
+      : roofY(target)
+    const dx = aimX - x0
+    const dy = aimY - y0
+    const dist = Math.hypot(dx, dy) || 1
+    const ux = dx / dist
+    const uy = dy / dist
+    const maxDist = dist + 45
+    const maxY = Math.max(this.rows, this.groundRow + 10, 40)
+
+    const hitSites = new Set()
+    let endX = x0
+    let endY = y0
+    for (let s = 0.4; s <= maxDist; s += 0.4) {
+      const bx = x0 + ux * s
+      const by = y0 + uy * s
+      if (bx < 0 || bx >= this.cols || by < 0 || by > maxY) {
+        endX = Math.max(0, Math.min(Math.max(0, this.cols - 0.01), bx))
+        endY = Math.max(0, by)
+        break
+      }
+      endX = bx
+      endY = by
+      const hit = this.siteAt(bx, by, source)
+      if (hit && !hitSites.has(hit.site)) {
+        hitSites.add(hit.site)
+        const amount = Math.max(1, Math.round(this.rng.range(LASER_DAMAGE)))
+        this.bite(hit.site, hit.dx, hit.row, amount)
+        this.sparks.push({ x: bx, y: by, until: this.t + 0.22 })
+        if (this.rng.chance(DRONE_SPAWN_CHANCE)) this.spawnDrone(hit.site, source)
+        if (hitSites.size >= LASER_MAX_PIERCE) break
+      }
+    }
+
+    this.beams.push({ x0, y0, x1: endX, y1: endY, born: this.t, until: this.t + LASER_BEAM_SECONDS })
+    source.muzzleFlashUntil = this.t + MUZZLE_FLASH_SECONDS
+    source.cooldown = source.cooldownMax = this.rng.range(LASER_COOLDOWN)
+  }
+
+  /** Rapid AA interceptor shots from any armed tower with an `incomingDrone`. */
   fireInterceptor (source, drone) {
     const fromX = source.x0 + source.width / 2
     const fromY = roofY(source)
-    const duration = Math.max(0.15, Math.abs(drone.x - fromX) / INTERCEPTOR_SPEED)
+    const duration = Math.max(0.12, Math.abs(drone.x - fromX) / INTERCEPTOR_SPEED)
     this.projectiles.push({
       fromX, toX: drone.x, fromY, toY: drone.y, x: fromX, y: fromY, t: 0, duration,
       kind: 'interceptor', arc: 0, targetDrone: drone, source,
     })
     source.muzzleFlashUntil = this.t + MUZZLE_FLASH_SECONDS
-    source.cooldown = this.rng.range(source.category === 'cannon' ? CANNON_COOLDOWN : MG_COOLDOWN)
-    source.cooldownMax = source.cooldown
+    source.cooldown = source.cooldownMax = this.rng.range(INTERCEPT_COOLDOWN)
   }
 
   /**
-   * The standing material whose cell currently contains (x, y) — other than `exclude` — if any. A
-   * crater is simply not there any more, so this looks straight through it.
+   * The standing material whose cell currently contains (x, y) — other than `exclude` — if any.
    * @returns {{site:object, dx:number, row:number}|null}
    */
   siteAt (x, y, exclude) {
@@ -316,52 +504,132 @@ export class World {
       const dx = Math.floor(x - site.x0)
       const row = Math.floor(y)
       if (dx < 0 || dx >= site.width || row < 0 || row >= site.height) continue
-      if (site.destroyed[dx + row * site.width]) continue // a crater: it flies straight through
+      if (site.destroyed[dx + row * site.width]) continue
       return { site, dx, row }
     }
     return null
   }
 
-  /** Flies every shot along its lob (a cannonball arcs, everything else flies flat); whatever it reaches first, it hits. */
   stepProjectiles (dt) {
     const resolved = []
+    const spawned = []
+    const splitMortars = new Set()
+
     for (const p of this.projectiles) {
-      p.t = Math.min(1, p.t + dt / p.duration)
-      p.x = p.fromX + (p.toX - p.fromX) * p.t
-      p.y = p.fromY + (p.toY - p.fromY) * p.t + p.arc * 4 * p.t * (1 - p.t)
-      const hit = this.siteAt(p.x, p.y, p.source)
-      if (hit || p.t >= 1) resolved.push([p, hit])
+      const prevT = p.t
+      const rawNextT = Math.min(1, prevT + dt / p.duration)
+      const willSplit = p.kind === 'mortar' && rawNextT >= MORTAR_SPLIT_T
+      const nextT = willSplit ? Math.max(prevT, MORTAR_SPLIT_T) : rawNextT
+
+      // Sub-step along the segment so fast tracers and diving bomblets never tunnel through thin spires
+      const estDist = Math.hypot((p.toX - p.fromX) * (nextT - prevT), (p.toY - p.fromY) * (nextT - prevT)) + p.arc * 4 * (nextT - prevT)
+      const steps = Math.max(1, Math.ceil(estDist / 0.75))
+      let hit = null
+      for (let i = 1; i <= steps; i++) {
+        const t = prevT + (nextT - prevT) * (i / steps)
+        p.t = t
+        p.x = p.fromX + (p.toX - p.fromX) * t
+        p.y = p.fromY + (p.toY - p.fromY) * t + p.arc * 4 * t * (1 - t)
+        hit = this.siteAt(p.x, p.y, p.source)
+        if (hit) break
+      }
+
+      if (!hit && (p.kind === 'cannon' || p.kind === 'mortar' || p.kind === 'missile')) {
+        p.trailTimer = (p.trailTimer ?? 0) - dt
+        if (p.trailTimer <= 0) {
+          this.spawnSmoke(p.x, p.y, 1, [0.4, 0.85])
+          if (p.kind === 'missile') this.sparks.push({ x: p.x, y: p.y, until: this.t + 0.14 })
+          p.trailTimer = p.kind === 'missile' ? 0.05 : 0.09
+        }
+      }
+
+      if (hit) {
+        resolved.push([p, hit])
+      } else if (willSplit) {
+        splitMortars.add(p)
+        spawned.push(...this.createMortarBomblets(p))
+      } else if (p.t >= 1) {
+        resolved.push([p, null])
+      }
     }
-    this.projectiles = this.projectiles.filter(p => !resolved.some(([rp]) => rp === p))
+
+    this.projectiles = this.projectiles.filter(p => !splitMortars.has(p) && !resolved.some(([rp]) => rp === p))
+    if (spawned.length) this.projectiles.push(...spawned)
     for (const [p, hit] of resolved) this.resolveProjectile(p, hit)
+  }
+
+  /** Splits a cluster mortar rocket near apogee into 4 bomblets fanning across `targetX ± [0..10]`. */
+  createMortarBomblets (p) {
+    this.sparks.push({ x: p.x, y: p.y, until: this.t + 0.25 })
+    this.sparks.push({ x: p.x - 1, y: p.y + 0.5, until: this.t + 0.18 })
+    this.sparks.push({ x: p.x + 1, y: p.y + 0.5, until: this.t + 0.18 })
+    this.spawnSmoke(p.x, p.y, 2, [0.45, 0.95])
+
+    const bomblets = []
+    for (let i = 0; i < BOMBLET_COUNT; i++) {
+      const slot = ((i + 0.5) / BOMBLET_COUNT - 0.5) * 2 * (BOMBLET_SPREAD * 0.75)
+      const offset = Math.max(-BOMBLET_SPREAD, Math.min(BOMBLET_SPREAD, slot + this.rng.float(-2.5, 2.5)))
+      const bToX = p.toX + offset
+      const bToY = 0
+      const dist = Math.hypot(bToX - p.x, Math.max(1, p.y))
+      const duration = Math.max(0.22, dist / this.rng.float(22, 28))
+      bomblets.push({
+        fromX: p.x, toX: bToX, fromY: p.y, toY: bToY, x: p.x, y: p.y,
+        t: 0, duration, kind: 'bomblet', arc: this.rng.float(1.5, 3.5),
+        target: p.target, source: p.source,
+      })
+    }
+    return bomblets
   }
 
   resolveProjectile (p, hit) {
     if (p.kind === 'interceptor') return this.resolveInterceptor(p, hit)
-    if (!hit) return // reached the end of its path with nothing there any more: it simply misses
-    const amount = Math.max(1, Math.round(this.rng.range(p.kind === 'cannon' ? CANNON_DAMAGE : MG_DAMAGE)))
+    if (!hit) {
+      if (p.kind === 'bomblet' || p.kind === 'missile' || p.kind === 'cannon') {
+        this.sparks.push({ x: p.x, y: Math.max(0, p.y), until: this.t + 0.16 })
+        this.spawnSmoke(p.x, Math.max(0, p.y), 1, [0.4, 0.8])
+      }
+      return
+    }
+    const damageRange = p.kind === 'cannon' ? CANNON_DAMAGE
+      : p.kind === 'mortar' ? MORTAR_DAMAGE
+        : p.kind === 'bomblet' ? BOMBLET_DAMAGE
+          : p.kind === 'missile' ? MISSILE_DAMAGE
+            : MG_DAMAGE
+    const amount = Math.max(1, Math.round(this.rng.range(damageRange)))
+    if (p.kind === 'missile') this.spawnShockwave(hit.site.x0 + hit.dx, hit.row, hit.site.color)
     this.bite(hit.site, hit.dx, hit.row, amount)
     if (p.source && this.rng.chance(DRONE_SPAWN_CHANCE)) this.spawnDrone(hit.site, p.source)
   }
 
-  /** Blocked by a building before it ever reached the drone: that building takes the hit. Otherwise, 30% to down the drone, 70% to miss and fly on. */
+  spawnShockwave (cx, cy, siteColor) {
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2
+      this.sparks.push({ x: cx + Math.cos(a) * 2, y: Math.max(0, cy + Math.sin(a) * 1.5), until: this.t + 0.22 })
+      this.sparks.push({ x: cx + Math.cos(a) * 4, y: Math.max(0, cy + Math.sin(a) * 2.5), until: this.t + 0.34 })
+    }
+    this.spawnDebris(cx, Math.max(0.5, cy), 10, siteColor)
+    this.spawnSmoke(cx, Math.max(0.5, cy), 5, [0.8, 1.6])
+  }
+
   resolveInterceptor (p, hit) {
     if (hit) { this.bite(hit.site, hit.dx, hit.row, Math.max(1, Math.round(this.rng.range(STRAY_DAMAGE)))); return }
     const drone = p.targetDrone
     if (this.rng.chance(INTERCEPT_HIT_CHANCE)) {
       this.drones = this.drones.filter(d => d !== drone)
       if (drone.target.incomingDrone === drone) drone.target.incomingDrone = null
-      this.sparks.push({ x: drone.x, y: drone.y, until: this.t + 0.2 })
+      this.sparks.push({ x: drone.x, y: drone.y, until: this.t + 0.22 })
+      this.spawnDebris(drone.x, drone.y, 4, '#cfd8dc')
+      this.spawnSmoke(drone.x, drone.y, 2, [0.5, 1.0])
       return
     }
     const dir = Math.sign(p.toX - p.fromX) || 1
     const landX = p.toX + dir * this.rng.range(INTERCEPT_OVERSHOOT)
-    if (landX < 0 || landX >= this.cols) return // flew off screen: no harm done
+    if (landX < 0 || landX >= this.cols) return
     const victim = this.sites.find(s => landX >= s.x0 && landX < s.x0 + s.width && s.height > 0)
     if (victim) this.bite(victim, Math.min(victim.width - 1, Math.max(0, Math.floor(landX - victim.x0))), Math.max(0, victim.height - 1), Math.max(1, Math.round(this.rng.range(STRAY_DAMAGE))))
   }
 
-  /** A hit site has a 1 in 4 chance of sending a drone back at whoever fired. */
   spawnDrone (hitSite, shooterSite) {
     if (!shooterSite || shooterSite.height <= 0 || shooterSite.incomingDrone) return
     const fromX = hitSite.x0 + hitSite.width / 2
@@ -373,7 +641,6 @@ export class World {
     shooterSite.incomingDrone = drone
   }
 
-  /** Flies every drone along its own flight path (see droneXY); whatever it reaches first — its target, or something else in the way — it hits. */
   stepDrones (dt) {
     const resolved = []
     for (const d of this.drones) {
@@ -387,7 +654,6 @@ export class World {
     for (const [d, hit] of resolved) this.resolveDrone(d, hit)
   }
 
-  /** Crashes into whatever it hit first. Reaching its real target, it is 50/50 whether it actually lands, or explodes a few rows off, harmlessly. */
   resolveDrone (drone, hit) {
     const { target } = drone
     if (target.incomingDrone === drone) target.incomingDrone = null
@@ -403,38 +669,138 @@ export class World {
     }
   }
 
+  // ---- destruction, partial shearing, debris & smoke -------------------------------------------
+
+  spawnDebris (x, y, count, baseColor = '#9fb4c7') {
+    for (let i = 0; i < count; i++) {
+      const fiery = this.rng.chance(0.32)
+      this.debris.push({
+        x: x + this.rng.float(-0.8, 0.8),
+        y: Math.max(0, y + this.rng.float(-0.5, 0.5)),
+        vx: this.rng.float(-11, 11),
+        vy: this.rng.float(2, 13),
+        color: fiery ? '#ff9f43' : baseColor,
+        char: this.rng.pick(DEBRIS_CHARS),
+        until: this.t + this.rng.float(0.55, 1.35),
+      })
+    }
+    if (this.debris.length > MAX_DEBRIS) this.debris.splice(0, this.debris.length - MAX_DEBRIS)
+  }
+
+  spawnSmoke (x, y, count, lifeRange = [0.7, 1.5]) {
+    for (let i = 0; i < count; i++) {
+      this.smoke.push({
+        x: x + this.rng.float(-0.9, 0.9),
+        y: Math.max(0, y + this.rng.float(-0.4, 0.6)),
+        vx: this.rng.float(-0.6, 0.6),
+        vy: this.rng.float(1.5, 3.0),
+        born: this.t,
+        until: this.t + this.rng.range(lifeRange),
+      })
+    }
+    if (this.smoke.length > MAX_SMOKE) this.smoke.splice(0, this.smoke.length - MAX_SMOKE)
+  }
+
+  stepDebris (dt) {
+    for (const d of this.debris) {
+      d.x += d.vx * dt
+      d.y += d.vy * dt
+      d.vy -= DEBRIS_GRAVITY * dt
+      if (d.y <= 0) {
+        d.y = 0
+        if (Math.abs(d.vy) > 4) {
+          d.vy = -d.vy * 0.32
+          d.vx *= 0.55
+        } else {
+          d.vy = 0
+          d.vx = 0
+        }
+      }
+    }
+    this.debris = this.debris.filter(d => d.until > this.t && d.x >= -2 && d.x <= this.cols + 2)
+  }
+
+  stepSmoke (dt) {
+    for (const s of this.smoke) {
+      s.x += (s.vx ?? 0) * dt
+      s.y += s.vy * dt
+    }
+    this.smoke = this.smoke.filter(s => s.until > this.t)
+  }
+
   /**
-   * Carves a round crater out of a site centred on (dx, row) — Worms-2D style: material disappears
-   * exactly where it was hit, not off the top, and the roofline does not move. A fresh hit always
-   * resets the repair clock and rebuilds the whole repair queue — any crew already at work there burns
-   * and has to start again. If a crater ever cuts a row clean across the full width, the tower falls.
+   * Carves a round crater out of `site` centred on (dx, row). Checking severed rows from bottom
+   * (`r = 0`) upward:
+   * - If a base row (`r <= 2`) is severed clean across `site.width`, the entire tower collapses to 0.
+   * - If a higher row (`r > 2`) is severed, the upper storeys `[r .. height - 1]` shear off into
+   *   falling rubble and smoke while the lower stump (`height = r`) remains standing for rebuild & repair.
    */
   bite (site, dx, row, amount) {
-    if (site.height <= 0) return // nothing there to hit
+    if (site.height <= 0) return
+    const prevHeight = site.height
     this.carve(site, dx, row, amount)
 
-    site.damaged = true
-    site.repairDelayUntil = this.t + this.rng.range(REPAIR_DELAY)
-    site.repairRate = null // recomputed by stepRepairs, from the fresh queue
-    site.repairProgress = 0
-    site.repairQueue = []
-    for (let r = 0; r < site.height; r++) {
-      for (let c = 0; c < site.width; c++) if (site.destroyed[c + r * site.width]) site.repairQueue.push(c + r * site.width)
-    }
-    for (const b of this.builders) if (b.site === site) { b.site = null; b.state = 'idle' } // the crew burns
+    const hitX = site.x0 + dx + 0.5
+    const hitY = Math.max(0.5, row + 0.5)
+    this.spawnDebris(hitX, hitY, Math.min(12, 3 + amount), site.color)
+    this.spawnSmoke(hitX, hitY, Math.min(5, 1 + Math.floor(amount / 2)))
+
+    for (const b of this.builders) if (b.site === site) { b.site = null; b.state = 'idle' }
 
     site.impactFlashUntil = this.t + IMPACT_FLASH_SECONDS
     site.impactDx = dx
     site.impactRow = row
 
-    for (let r = 0; r < site.height; r++) {
+    for (let r = 0; r < prevHeight; r++) {
       let severed = true
-      for (let c = 0; c < site.width; c++) if (!site.destroyed[c + r * site.width]) { severed = false; break }
-      if (severed) { this.collapse(site); break }
+      for (let c = 0; c < site.width; c++) {
+        if (!site.destroyed[c + r * site.width]) { severed = false; break }
+      }
+      if (!severed) continue
+
+      if (r <= 2) {
+        this.collapse(site)
+        return
+      }
+
+      // Upper-section shearing at row r > 2
+      const shearedRows = prevHeight - r
+      const debrisCount = Math.min(20, 4 + shearedRows * 2)
+      for (let i = 0; i < debrisCount; i++) {
+        this.spawnDebris(site.x0 + this.rng.float(0, site.width), this.rng.float(r, prevHeight), 1, site.color)
+      }
+      const smokeCount = Math.min(8, 2 + Math.ceil(shearedRows / 2))
+      for (let i = 0; i < smokeCount; i++) {
+        this.spawnSmoke(site.x0 + this.rng.float(0, site.width), this.rng.float(r, prevHeight), 1)
+      }
+
+      site.height = r
+      site.burstLeft = 0
+      site.burstTarget = null
+      site.destroyed.fill(false, r * site.width)
+
+      const queue = []
+      for (let rr = 0; rr < r; rr++) {
+        for (let c = 0; c < site.width; c++) if (site.destroyed[c + rr * site.width]) queue.push(c + rr * site.width)
+      }
+      site.damaged = queue.length > 0
+      site.repairQueue = site.damaged ? queue : null
+      site.repairDelayUntil = site.damaged ? this.t + this.rng.range(REPAIR_DELAY) : 0
+      site.repairRate = null
+      site.repairProgress = 0
+      return
+    }
+
+    site.damaged = true
+    site.repairDelayUntil = this.t + this.rng.range(REPAIR_DELAY)
+    site.repairRate = null
+    site.repairProgress = 0
+    site.repairQueue = []
+    for (let r = 0; r < site.height; r++) {
+      for (let c = 0; c < site.width; c++) if (site.destroyed[c + r * site.width]) site.repairQueue.push(c + r * site.width)
     }
   }
 
-  /** Marks every cell within `radius` of (cx, cy) as blown away, clamped to the site and its current height. */
   carve (site, cx, cy, radius) {
     const x0 = Math.max(0, Math.floor(cx - radius)); const x1 = Math.min(site.width - 1, Math.ceil(cx + radius))
     const y0 = Math.max(0, Math.floor(cy - radius)); const y1 = Math.min(site.height - 1, Math.ceil(cy + radius))
@@ -447,9 +813,22 @@ export class World {
     }
   }
 
-  /** Severed clean through: the tower falls, every repair/bunker timer resets, and a standing bunker starts to rot. */
+  /** Base severed clean through: full collapse to 0 with a rubble/smoke shower and bunker rot. */
   collapse (site) {
+    const fallenHeight = site.height
+    if (fallenHeight > 0) {
+      const debrisCount = Math.min(24, 6 + Math.round(fallenHeight * 1.2))
+      for (let i = 0; i < debrisCount; i++) {
+        this.spawnDebris(site.x0 + this.rng.float(0, site.width), this.rng.float(0.5, Math.max(1, fallenHeight)), 1, site.color)
+      }
+      const smokeCount = Math.min(10, 3 + Math.floor(fallenHeight / 2))
+      for (let i = 0; i < smokeCount; i++) {
+        this.spawnSmoke(site.x0 + this.rng.float(0, site.width), this.rng.float(0, Math.max(1, fallenHeight * 0.7)), 1)
+      }
+    }
     site.height = 0
+    site.burstLeft = 0
+    site.burstTarget = null
     site.destroyed = new Array(site.width * Math.max(1, site.target)).fill(false)
     site.damaged = false
     site.repairDelayUntil = 0
@@ -469,7 +848,6 @@ export class World {
     }
   }
 
-  /** Once its repair delay has passed, a crew patches one cell of a bitten site's queue at a time, clearing the whole thing over a fixed total time. */
   stepRepairs (dt) {
     for (const site of this.sites) {
       if (!site.damaged) continue
@@ -487,7 +865,6 @@ export class World {
 
   // ---- the underground: bunkers and their rot --------------------------------------------------
 
-  /** A finished, intact, non-rotting tower starts digging a while after it is built, and keeps digging at its own pace. */
   stepDigging (dt) {
     const maxDepth = Math.max(0, this.rows - 1 - this.groundRow)
     if (maxDepth <= 0) return
@@ -503,7 +880,6 @@ export class World {
     }
   }
 
-  /** A fallen bunker decays a generation at a time until nothing is left. */
   stepRot (dt) {
     for (const site of this.sites) {
       if (!site.rotting) continue
@@ -515,7 +891,6 @@ export class World {
     }
   }
 
-  /** Once every tower stands undamaged at its target height, waits `RESET_PAUSE_SECONDS` then rebuilds the skyline. */
   stepCompletion (dt) {
     if (!this.sites.length || this.sites.some(s => s.height < s.target || s.damaged)) { this.doneSeconds = 0; return }
     this.doneSeconds += dt
@@ -524,34 +899,30 @@ export class World {
     this.kickstart()
     for (const b of this.builders) { b.site = null; b.state = 'idle' }
     this.projectiles = []
+    this.beams = []
     this.drones = []
     this.sparks = []
+    this.debris = []
+    this.smoke = []
     this.doneSeconds = 0
   }
 }
 
-/** A tower's own roof, as a y-coordinate: its topmost row occupies [height - 1, height), so this aims at the middle of it, not the open-ended edge. */
 function roofY (site) {
   return Math.max(0, site.height - 0.5)
 }
 
-/**
- * Where a drone is, `s` (0..1) of the way along its own flight: not a straight line. It climbs
- * straight up off the roof first, then weaves side to side on a decaying sine wave as it closes in,
- * straightening out to land exactly on target.
- */
 function droneXY (d, s) {
   if (s <= DRONE_LIFT_FRACTION) {
     return { x: d.fromX, y: d.fromY + DRONE_LIFT_HEIGHT * (s / DRONE_LIFT_FRACTION) }
   }
-  const k = (s - DRONE_LIFT_FRACTION) / (1 - DRONE_LIFT_FRACTION) // 0..1 across the cruise
+  const k = (s - DRONE_LIFT_FRACTION) / (1 - DRONE_LIFT_FRACTION)
   const liftedY = d.fromY + DRONE_LIFT_HEIGHT
   const x = d.fromX + (d.toX - d.fromX) * k
   const y = liftedY + (d.toY - liftedY) * k + DRONE_WAVE_AMPLITUDE * Math.sin(k * DRONE_WAVE_CYCLES * 2 * Math.PI) * (1 - k)
   return { x, y }
 }
 
-/** One step of Conway's rule with no births, only deaths: a solid shape erodes from a block down to nothing in a few generations. */
 function erode (grid, w, h) {
   const next = new Array(grid.length)
   for (let y = 0; y < h; y++) {
