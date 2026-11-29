@@ -26,26 +26,31 @@ const runUntil = (world, predicate, maxSeconds = 120, dt = 1 / 30) => {
 
 // ---- world --------------------------------------------------------------------------------------
 
-test('towers world: sites are laid out left to right, inside the area, each with a positive target height', () => {
+test('towers world: sites are laid out left to right, inside the area, with thin varied widths [6, 16] and 2-3 kickstarted', () => {
   const world = new World({ rng: createRng(1) })
-  world.setSpace(200, 40)
-  assert.ok(world.sites.length > 1)
+  world.setSpace(300, 40)
+  assert.ok(world.sites.length >= 15, `expected many thinner towers across 300 cols, got ${world.sites.length}`)
   for (const s of world.sites) {
-    assert.ok(s.x0 >= 0 && s.x0 + s.width <= 200, 'inside the area')
+    assert.ok(s.x0 >= 0 && s.x0 + s.width <= 300, 'inside the area')
+    assert.ok(s.width >= 6 && s.width <= 16, `width ${s.width} in [6, 16]`)
     assert.ok(s.target > 0 && s.target < 40, 'a real target, below the top row')
-    assert.ok(s.height === 0 || (s.height > 0 && s.height < s.target), 'nothing built yet, except the one kickstarted tower, visibly under way but not finished')
+    assert.ok(s.height === 0 || (s.height > 0 && s.height < s.target), 'nothing built yet, except kickstarted towers')
   }
-  assert.equal(world.sites.filter(s => s.height > 0).length, 1, 'exactly one tower starts already under way')
+  assert.ok(world.sites.some(s => s.width <= 8), 'includes skinny pencil spires (6-8)')
+  assert.ok(world.sites.some(s => s.width >= 9 && s.width <= 12), 'includes medium towers (9-12)')
+  assert.ok(world.sites.some(s => s.width >= 13), 'includes wider towers (13-16)')
+  const startedCount = world.sites.filter(s => s.height > 0).length
+  assert.ok(startedCount >= 2 && startedCount <= 3, `2-3 towers kickstart per screen, got ${startedCount}`)
 })
 
-test('towers world: every screen kickstarts with a tower already under way, not a flat start', () => {
+test('towers world: every screen kickstarts with 2-3 towers already under way, not a flat start', () => {
   const world = new World({ rng: createRng(26) })
   world.setSpace(300, 30, [[0, 100], [100, 200], [200, 300]])
   for (const [c0, c1] of [[0, 100], [100, 200], [200, 300]]) {
     const inRange = world.sites.filter(s => s.x0 >= c0 && s.x0 < c1)
-    const started = inRange.find(s => s.height > 0)
-    assert.ok(started, `screen [${c0}, ${c1}) has a tower already started`)
-    assert.ok(started.height < started.target, 'still visibly unfinished, not already complete')
+    const started = inRange.filter(s => s.height > 0)
+    assert.ok(started.length >= 2 && started.length <= 3, `screen [${c0}, ${c1}) has 2-3 towers started, got ${started.length}`)
+    for (const s of started) assert.ok(s.height < s.target, 'still visibly unfinished, not already complete')
   }
 })
 
@@ -99,7 +104,8 @@ test('towers world: setSpace on an unchanged size keeps the skyline as it is', (
 const makeSite = overrides => {
   const base = {
     x0: 0, width: 10, height: 0, target: 5, color: '#9fb4c7', windowPhase: 0,
-    category: 'normal', cooldown: 0, muzzleFlashUntil: 0, impactFlashUntil: 0, impactDx: 0, impactRow: 0,
+    category: 'normal', cooldown: 0, cooldownMax: 1, burstLeft: 0, burstTarget: null,
+    muzzleFlashUntil: 0, impactFlashUntil: 0, impactDx: 0, impactRow: 0,
     incomingDrone: null, damaged: false, repairDelayUntil: 0, repairQueue: null, repairRate: null, repairProgress: 0,
     builtAt: null, bunkerStartAt: null, bunkerTarget: null, bunkerDepth: 0, digFor: null,
     rotting: false, rotGrid: null, rotWidth: 0, rotDepth: 0, rotFor: null,
