@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+// The towers screensaver's scene process (started by `towers-saver`): runs the simulation and sends
+// each monitor window its slice. See src/saver/towers-scene-main.mjs.
+import { main } from '../src/saver/towers-scene-main.mjs'
+
+main().catch(e => {
+  console.error(e.message || e)
+  process.exit(1)
+})

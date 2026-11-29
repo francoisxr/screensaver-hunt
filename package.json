@@ -9,6 +9,9 @@
   },
   "bin": {
     "slime-saver": "bin/slime-saver",
+    "towers-saver": "bin/towers-saver",
+    "screensaver": "bin/screensaver",
+    "screensaver-select": "bin/screensaver-select",
     "play-term": "bin/play-term"
   },
   "scripts": {

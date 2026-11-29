@@ -11,14 +11,16 @@ import { join } from 'node:path'
 
 /**
  * @param {NodeJS.ProcessEnv} [env]
+ * @param {string} [name] which screensaver's files (slime-saver, towers-saver, ...); they all share one
+ *   debug switch (below), but each gets its own socket and log
  * @returns {{ dir: string, socket: string, log: string, debugFlag: string }}
  */
-export function runtimePaths (env = process.env) {
+export function runtimePaths (env = process.env, name = 'slime-saver') {
   const dir = env.XDG_RUNTIME_DIR || tmpdir()
   return {
     dir,
-    socket: join(dir, 'slime-saver.sock'),
-    log: join(dir, 'slime-saver.log'),
+    socket: join(dir, `${name}.sock`),
+    log: join(dir, `${name}.log`),
     debugFlag: join(dir, 'slime-saver.debug'),
   }
 }
@@ -31,12 +33,14 @@ export function debugEnabled (env = process.env) {
 /**
  * A logger that appends `<prefix><message>` lines to the log file while debugging is on.
  * @param {string} [prefix] e.g. 'client DP-1: '
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {string} [name] see `runtimePaths`
  * @returns {(message: string) => void}
  */
-export function createLogger (prefix = '', env = process.env) {
+export function createLogger (prefix = '', env = process.env, name = 'slime-saver') {
   return message => {
     if (!debugEnabled(env)) return
-    try { appendFileSync(runtimePaths(env).log, prefix + message + '\n') } catch { /* logging must never break the screensaver */ }
+    try { appendFileSync(runtimePaths(env, name).log, prefix + message + '\n') } catch { /* logging must never break the screensaver */ }
   }
 }
 

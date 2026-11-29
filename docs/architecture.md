@@ -124,6 +124,20 @@ code were fixed after that comparison: dropped kicks, cookies frozen when far fr
 released outside the area near a wall.) That is the method to reuse when you
 change something that should not change behaviour: make both sides deterministic, then diff.
 
+## Towers
+
+A second screensaver, chosen with `screensaver-select` (see the README). It reuses the generic saver
+plumbing unchanged — `screen-hub.mjs`, `protocol.mjs`, `screens.mjs`, `client.mjs`, the Hyprland platform
+— but has its own, much simpler simulation: no play.core dishes, no worker threads, no aspect ratio.
+
+| Where | What | Code |
+|---|---|---|
+| `bin/towers-saver`, `bin/towers-saver-window` | the launcher (mirrors `slime-saver`) | |
+| `src/saver/towers-scene-main.mjs` | the scene process: just a `ScreenHub` and a `TowersScene`, ticked on a timer (mirrors `scene-main.mjs`, without the program file or worker pool) | |
+| `src/towers/world.mjs` | the simulation: ground level sits 70% down the screen (the rest is underground). Tower sites (a column range, 6-16 columns wide across skinny spires, medium towers and wider blocks, and a `destroyed` cell grid as wide as the tower and as tall as its target height) and builders that walk to one and place blocks on it until it is done; once every site is done and undamaged, a pause, then a fresh skyline. `setSpace` takes each screen's column range and kickstarts 2-3 towers per screen a few courses up (`KICKSTART_HEIGHT`) — enough for solid, normally-textured rows under the scaffolding — so every monitor visibly shows an active skyline from the first frame. Roughly half of all sites are armed across five weapon classes (`mg` rapid-burst autocannons, `cannon` arcing howitzers with a recharging roof bar, `mortar` rockets that split near apogee into four cluster bomblets, `laser` towers firing instantaneous beams that pierce up to two standing buildings, and `missile` launchers targeting tall structures with high-arc mega-crater warheads). Projectile motion is sub-stepped so fast rounds never tunnel through narrow spires, and whatever solid cell is reached first takes the hit. A hit carves a round Worms-2D crater where it lands and throws ballistic `debris` and rising `smoke`; severing a row near the base collapses the entire tower (and starts any bunker rotting in a few Game-of-Life-style generations), while severing higher up shears off only the upper storeys into falling rubble so crews rebuild from the break while lower craters undergo delayed repair (5-10s delay, 20-30s patch; fresh hits burn the crew and restart the clock). Hits have a 35% chance of launching an accelerating, weaving retaliation drone back at the shooter (50/50 to land on arrival), which armed defenders try to shoot down with rapid interceptor bursts | |
+| `src/towers/clouds.mjs` | upper-sky pale-blue fuzzy clouds: a pure, deterministic 4-octave 2D value-noise fBm field in world columns (`col0 + x`), stretched wide with a smooth vertical feather envelope across the top ~46% of above-ground rows, two-layer rightward parallax drift, and continuous domain-warped morphing; mapped onto pre-cached `{ char, rgb }` pale-blue cells (`·`, `░`, `▒`, `▓`) with zero per-frame allocations | |
+| `src/towers/compositor.mjs` | a pure function, like `render/compositor.mjs`: sites, builders, projectiles, beams, drones, sparks, debris, smoke and time/seed in, a grid of cells out. Turns tower state into facades — corner pillars, floor ledges, doors, lit and dark windows, raw top scaffolding, roofs and the five weapon turrets, crater rims, glowing cyan laser beams, ballistic debris, rising smoke, underground soil/bunkers/rot, and pale-blue clouds in open upper-sky cells | |
+
 ## Where to change things
 
 - **A new cookie colour scheme**: add it to `look.cookies.themes` in your config.
